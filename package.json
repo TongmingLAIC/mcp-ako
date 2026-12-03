@@ -1,0 +1,29 @@
+{
+  "name": "mcp-ako",
+  "version": "0.1.0",
+  "description": "MCP server exposing the AKO kernel benchmark evaluator to Claude Code and other MCP clients",
+  "main": "src/index.mjs",
+  "bin": {
+    "mcp-ako": "src/index.mjs"
+  },
+  "type": "module",
+  "scripts": {
+    "postinstall": "node scripts/prepare-terminal-runtime.mjs"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "claude-code",
+    "kernel",
+    "gpu",
+    "benchmark",
+    "ako",
+    "triton",
+    "cuda"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/TongmingLAIC/mcp-ako.git"
+  }
+}
