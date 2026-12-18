@@ -8,7 +8,8 @@
   },
   "type": "module",
   "scripts": {
-    "postinstall": "node scripts/prepare-terminal-runtime.mjs"
+    "postinstall": "node scripts/prepare-terminal-runtime.mjs",
+    "test": "node --test test/*.test.mjs"
   },
   "keywords": [
     "mcp",
