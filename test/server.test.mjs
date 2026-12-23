@@ -1,15 +1,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const serverPath = join(here, '..', 'src', 'index.mjs');
 
-function start() {
-  const child = spawn(process.execPath, [serverPath], { stdio: ['pipe', 'pipe', 'pipe'] });
+function start(entry = serverPath) {
+  const child = spawn(process.execPath, [entry], { stdio: ['pipe', 'pipe', 'pipe'] });
   const lines = createInterface({ input: child.stdout });
   const pending = [];
   const waiters = [];
@@ -104,6 +106,88 @@ test('tools/call returns text content for a known tool', async () => {
     const response = await next();
     assert.equal(response.result.content[0].type, 'text');
     assert.match(response.result.content[0].text, /softmax/);
+  } finally {
+    child.kill();
+  }
+});
+
+test('starts when invoked through an npm bin symlink', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'mcp-ako-bin-'));
+  const link = join(dir, 'mcp-ako');
+  symlinkSync(serverPath, link);
+  const { child, send, next } = start(link);
+  try {
+    send({ jsonrpc: '2.0', id: 7, method: 'initialize', params: {} });
+    const response = await next();
+    assert.equal(response.id, 7);
+    assert.equal(response.result.serverInfo.name, 'mcp-ako');
+  } finally {
+    child.kill();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a notification that fails validation still produces no response line', async () => {
+  const { child, send, next } = start();
+  try {
+    send({ jsonrpc: '2.0', method: 'tools/call', params: { name: 'nope' } });
+    send({ jsonrpc: '2.0', id: 8, method: 'ping' });
+    const response = await next();
+    assert.equal(response.id, 8);
+    assert.deepEqual(response.result, {});
+  } finally {
+    child.kill();
+  }
+});
+
+test('bad tool names and arguments are -32602 and the server keeps serving', async () => {
+  const { child, send, next } = start();
+  try {
+    send({ jsonrpc: '2.0', id: 10, method: 'tools/call', params: { name: { toString: null }, arguments: {} } });
+    assert.equal((await next()).error.code, -32602);
+
+    send({ jsonrpc: '2.0', id: 11, method: 'tools/call', params: { name: 'ako_bench_summary', arguments: { kernel: { toString: null } } } });
+    assert.equal((await next()).error.code, -32602);
+
+    send({ jsonrpc: '2.0', id: 12, method: 'tools/call', params: { name: 'ako_bench_summary' } });
+    assert.equal((await next()).error.code, -32602);
+
+    send({ jsonrpc: '2.0', id: 13, method: 'ping' });
+    const pong = await next();
+    assert.equal(pong.id, 13);
+    assert.deepEqual(pong.result, {});
+  } finally {
+    child.kill();
+  }
+});
+
+test('batches get one array response, notifications are left out, empty batch is invalid', async () => {
+  const { child, send, next } = start();
+  try {
+    send([
+      { jsonrpc: '2.0', id: 20, method: 'ping' },
+      { jsonrpc: '2.0', id: 21, method: 'ping' }
+    ]);
+    const batch = await next();
+    assert.ok(Array.isArray(batch));
+    assert.deepEqual(batch.map((response) => response.id), [20, 21]);
+
+    send([
+      { jsonrpc: '2.0', method: 'notifications/initialized' },
+      { jsonrpc: '2.0', id: 22, method: 'ping' }
+    ]);
+    const mixed = await next();
+    assert.ok(Array.isArray(mixed));
+    assert.deepEqual(mixed.map((response) => response.id), [22]);
+
+    send([]);
+    const empty = await next();
+    assert.equal(Array.isArray(empty), false);
+    assert.equal(empty.id, null);
+    assert.equal(empty.error.code, -32600);
+
+    send({ jsonrpc: '2.0', id: 23, method: 'ping' });
+    assert.equal((await next()).id, 23);
   } finally {
     child.kill();
   }
